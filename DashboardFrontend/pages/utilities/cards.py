@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QPushButton,
     QSizePolicy,
-    QScrollArea
+    QScrollArea,
+    QStackedWidget
 )
 
 from PySide6.QtGui import(
@@ -58,7 +59,17 @@ class ArcGauge(QWidget):
         self.max_value = max_value
         self.color = QColor(color)
         self.value = min_value
+        self.available = True
         self.setMinimumSize(110, 110)
+
+    def set_available(self, available):
+        self.available = available
+        if not available:
+            self.value = self.min_value
+        self.update()
+
+    def _display_text(self):
+        return f"{self.value:.0f}{self.unit}" if self.available else "N/A"
 
     #Simple function to be reused. Updates inputted values.
     def set_value(self, value):
@@ -89,9 +100,9 @@ class ArcGauge(QWidget):
         painter.setPen(QPen(self.color, 8, Qt.SolidLine, Qt.RoundCap))
         painter.drawArc(rect, start_angle, int(span_angle * fraction))
 
-        painter.setPen(QColor("#FFFFFF"))
+        painter.setPen(QColor("#FFFFFF")) if self.available else QColor("#4B5563")
         painter.setFont(QFont("Arial", 16, QFont.Bold))
-        painter.drawText(QRectF(0, 0, self.width(), dial_h), Qt.AlignCenter, f"{self.value:.0f}{self.unit}")
+        painter.drawText(QRectF(0, 0, self.width(), dial_h), Qt.AlignCenter, self._display_text())
 
         painter.setPen(QColor("#6B7280"))
         painter.setFont(QFont("Arial", 9))
@@ -206,7 +217,6 @@ class EcuCard(QFrame):
 
     #Similar to the previous functions this one is called along with the on_packet function.
     def add_fault(self, code, description):
-        self._clear_faults()
         row = QHBoxLayout()
         dot = QLabel("●")
         dot.setStyleSheet("color:#EF4444; font-size:10px; border:none; background:transparent;")
@@ -220,6 +230,15 @@ class EcuCard(QFrame):
         wrapper.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         wrapper.setLayout(row)
         self.faults_layout.insertWidget(0, wrapper)
+
+    def set_faults_available(self, available):
+        if available:
+            self._set_no_faults()
+            return
+        self._clear_faults()
+        text = QLabel("Fault codes unavailable for this car")
+        text.setStyleSheet("color:#4B5563; font-size:11px; border:none; background:transparent;")
+        self.faults_layout.insertWidget(0, text)
 
     #These two functions just handle value updates when a new data packet is received
     def update_engine_load(self, value):
@@ -487,21 +506,34 @@ class SensorTrends(QFrame):
         row = QHBoxLayout()
         row.setSpacing(16)
         row.setContentsMargins(0,0,0,0)
-        for meta in self.SERIES.values():
+        self.legend_items = {}
+        for key, meta in self.SERIES.items():
             dot = QLabel("-")
             dot.setStyleSheet(f"color:{meta['color']}; font-weight:bold; border:none; background:transparent;")
             text = QLabel(meta["label"])
-            text.setStyleSheet("color:#6B7280; font-size:10px; border:none; background:transparent;")
+            text.setStyleSheet("color:#6B7280; font-size:10px; border:none; background:transparent")
             pair = QHBoxLayout()
             pair.setSpacing(4)
+            pair.setContentsMargins(0,0,0,0)
             pair.addWidget(dot)
             pair.addWidget(text)
-            row.addLayout(pair)
+            item = QWidget()
+            item.setStyleSheet("background: transparent;")
+            item.setLayout(pair)
+            self.legend_items[key] = item
+            row.addWidget(item)
         row.addStretch()
         container = QFrame()
-        container.setStyleSheet("background:transparent; border:none;")
+        container.setStyleSheet("background: transparent; border: none;")
         container.setLayout(row)
         return container
+
+    def set_available_series(self, keys):
+        for key, item in self.legend_items.items():
+            item.setVisible(key in keys)
+        for key, curve in self.curves.items():
+            curve.setVisible(key in keys)
+    
 
     #This logic handles the actual values of the graph. Telling the plotting logic
     # where to put the points on the graph.
@@ -615,14 +647,6 @@ class SystemLog(QFrame):
     
     def _run_boot_sequence(self):
         self.add_entry("System boot", "info")
-        QTimer.singleShot(300, lambda: self.add_entry("Logging started", "info"))
-
-        delay = 600
-        for name in self.sensor_names:
-            QTimer.singleShot(delay, lambda n=name: self._boot_check_sensor(n))
-            delay += 300
-        
-        QTimer.singleShot(delay+200, lambda: self.add_entry("System connected", "success"))
     
     def _boot_check_sensor(self, name):
         self.conn_mgr.report_sensor_data(name)
@@ -630,7 +654,7 @@ class SystemLog(QFrame):
     
     def _on_sensor_status(self, name, connected):
         if connected:
-            self.add_entry(f"{name} reconnected", "success")
+            self.add_entry(f"{name} OK", "success")
         else:
             self.add_entry(f"{name} disconnected", "error")
     
@@ -737,12 +761,14 @@ class BottomLog(QFrame):
         monitor_card.setLayout(card_layout)
 
         self.value_labels[name] = value_label
+        self.unit_labels[name] = unit_label
         return monitor_card
 
     def __init__(self):
         super().__init__()
 
         self.value_labels = {}
+        self.unit_labels = {}
 
         self.setObjectName("DriveTrainFrame")
         self.setStyleSheet("""
@@ -785,6 +811,24 @@ class BottomLog(QFrame):
         label = self.value_labels.get(name)
         if label is not None:
             label.setText(str(value))
+
+    def set_available(self, name, available):
+        value_label = self.value_labels.get(name)
+        unit_label = self.unit_labels.get(name)
+        if value_label is None:
+            return
+        if available:
+            value_label.setText("--")
+            value_label.setStyleSheet(
+                "font-size:18px; color:#FFFFFF; font-weight:bold; border:none; background:transparent;"
+            )
+            unit_label.show()
+        else:
+            value_label.setText("Unavailable")
+            value_label.setStyleSheet(
+                "font-size:13px; color:#4B5563; border:none; background:transparent;"
+            )
+            unit_label.hide()
 
 #Another relic of me learning the language.
 class StatusCard(QFrame):
@@ -1011,7 +1055,6 @@ class SideBanner(QFrame):
     dashboard_clicked = Signal()
     livedata_clicked = Signal()
     logs_clicked = Signal()
-    settings_clicked = Signal()
     about_clicked = Signal()
 
     #HTML for the Button
@@ -1079,7 +1122,6 @@ class SideBanner(QFrame):
         self.dashboard_button = QPushButton("Dashboard")
         self.livedata_button = QPushButton("Live Data")
         self.logs_button = QPushButton("Data Logger")
-        self.settings_button = QPushButton("Settings")
         self.about_button = QPushButton("About")
         
         # Setting up array of buttons to reduce code amount
@@ -1087,7 +1129,6 @@ class SideBanner(QFrame):
             self.dashboard_button,
             self.livedata_button,
             self.logs_button,
-            self.settings_button,
             self.about_button
         ]
 
@@ -1100,9 +1141,7 @@ class SideBanner(QFrame):
         self.logs_button.setIcon(
             self.create_icon("ri.file-paper-2-fill")
         )
-        self.settings_button.setIcon(
-            self.create_icon("ri.settings-2-line")
-        )
+
         self.about_button.setIcon(
             self.create_icon("mdi.information-outline")
         )
@@ -1123,10 +1162,6 @@ class SideBanner(QFrame):
 
         self.logs_button.clicked.connect(
             self.logs_clicked.emit
-        )
-
-        self.settings_button.clicked.connect(
-            self.settings_clicked.emit
         )
 
         self.about_button.clicked.connect(
@@ -1150,11 +1185,6 @@ class SideBanner(QFrame):
 
         sidebar_layout.addWidget(
             self.logs_button,
-            alignment=Qt.AlignHCenter
-        )
-
-        sidebar_layout.addWidget(
-            self.settings_button,
             alignment=Qt.AlignHCenter
         )
 
@@ -1257,6 +1287,27 @@ class DualStatCard(QFrame):
 
     def update_value2(self, value):
         self.value2_label.setText(str(value))
+
+    def _set_half_available(self, value_label, unit_label, available):
+        if available:
+            value_label.setText("--")
+            value_label.setStyleSheet(
+                "color:white; font-size:26px; font-weight:bold; border:none;"
+            )
+            unit_label.show()
+        else:
+            value_label.setText("Unavailable")
+            value_label.setStyleSheet(
+                "color:#4B5563; font-size:13px; border:none;"
+            )
+            unit_label.hide()
+
+    def set_available1(self, available):
+        self._set_half_available(self.value1_label, self.unit1_label, available)    
+
+    def set_available2(self, available):
+        self._set_half_available(self.value2_label, self.unit2_label, available)
+    
 
 #See below class
 class CompassCard(QFrame):
@@ -1373,3 +1424,51 @@ class PlaceholderCard(QFrame):
         layout = QVBoxLayout()
         layout.addWidget(text)
         self.setLayout(layout)
+
+class UnavailableCard(QFrame):
+
+    MESSAGE = "Data unavailable for this car"
+
+    def __init__(self, title=""):
+        super().__init__()
+        self.setObjectName("UnavailableFrame")
+        self.setStyleSheet("""
+        #UnavailableFrame {
+            background-color: #14191f;
+            border: 1px dashed #273341;
+            border-radius: 10px;
+        }
+        """)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        title_label = QLabel(title.upper())
+        title_label.setStyleSheet("color:#4B5563; font-size:12px; font-weight:bold; border:none; background:transparent;")
+        
+        message = QLabel(self.MESSAGE)
+        message.setAlignment(Qt.AlignCenter)
+        message.setWordWrap(True)
+        message.setStyleSheet("color:#4B5563; font-size:12px; border:none; background:transparent;")
+
+        layout = QVBoxLayout()
+        layout.setContentsMargins(14,14,14,14)
+        layout.addWidget(title_label)
+        layout.addStretch()
+        layout.addWidget(message)
+        layout.addStretch()
+        self.setLayout(layout)
+
+class AvailabilityGate(QStackedWidget):
+
+    def __init__(self, card, title, keys):
+        super().__init__()
+        self.card = card
+        self.keys = tuple(keys)
+        self.placeholder = UnavailableCard(title)
+        self.addWidget(card)
+        self.addWidget(self.placeholder)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def apply(self, capabilities):
+        available = any(key in capabilities for key in self.keys)
+        self.setCurrentWidget(self.card if available else self.placeholder)
+        return available

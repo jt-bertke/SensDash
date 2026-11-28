@@ -4,14 +4,20 @@
 # just in case I want to use them in the future.
 
 from PySide6.QtCore import (
-    QThread,
-    Signal,
     QObject,
     Signal,
+    Slot,
     QTimer
 )
 
 import random, time
+
+SIM_KEYS = (
+    "rpm", "motor_current", "battery_voltage", "coolant_temp", "oil_pressure", "oil_temp",
+    "engine_load", "throttle_position", "heading", "instant_mpg", "avg_mpg", "trip_a", "trip_b",
+    "tire_fl", "tire_fr", "tire_rl", "tire_rr", "vehicle_speed", "motor_torque",
+    "drive_state", "ambient_temp", "faults",
+)
 
 class ConnectionManager(QObject):
     usb_changed = Signal(bool)
@@ -24,55 +30,44 @@ class ConnectionManager(QObject):
 
     def __init__(self):
         super().__init__()
-        self._usb_connected = True
-        self._wifi_connected = True
+        self._usb_connected = False
+        self._wifi_connected = False
         self._system_healthy = True
+        self._system_message = "All Systems Normal"
         self._sensor_last_seen = {}
         self._sensor_connected = {}
-
-        self.link_timer = QTimer(self)
-        self.link_timer.timeout.connect(self._check_links)
-        self.link_timer.start(3000)
-
-        self.health_timer = QTimer(self)
-        self.health_timer.timeout.connect(self._check_system_health)
-        self.health_timer.start(2000)
 
         self.sensor_check_timer = QTimer(self)
         self.sensor_check_timer.timeout.connect(self._check_sensor_staleness)
         self.sensor_check_timer.start(1000)
 
-    def _check_links(self):
-        new_usb = random.random() > 0.05
-        new_wifi = random.random() > 0.05
-
-        if new_usb != self._usb_connected:
-            self._usb_connected = new_usb
-            self.usb_changed.emit(new_usb)
+    def set_usb_connected(self, connected):
+        if connected != self._usb_connected:
+            self._usb_connected = connected
+            self.usb_changed.emit(connected)
             self._emit_overall()
 
-        if new_wifi != self._wifi_connected:
-            self._wifi_connected = new_wifi
-            self.wifi_changed.emit(new_wifi)
+    def set_wifi_connected(self, connected):
+        if connected != self._wifi_connected:
+            self._wifi_connected = connected
+            self.wifi_changed.emit(connected)
             self._emit_overall()
+
+    def set_system_health(self, healthy, message=None):
+        if message is None:
+            message = "All Systems Normal" if healthy else "Data Pipeline Error"
+        if healthy != self._system_healthy or message != self._system_message:
+            self._system_healthy = healthy
+            self._system_message = message
+            self.system_status_changed.emit(healthy, message)
 
     def _emit_overall(self):
-        connected = self._usb_connected or self._wifi_connected
-        self.overall_connection_changed.emit(connected)
+        self.overall_connection_changed.emit(self.overall_connected)
 
     @property
     def overall_connected(self):
         return self._usb_connected or self._wifi_connected
 
-    def _check_system_health(self):
-        healthy = random.random() > 0.03
-        message = "All Systems Normal" if healthy else "Data Pipeline Error"
-
-        if healthy != self._system_healthy:
-            self._system_healthy = healthy
-            self.system_status_changed.emit(healthy, message)
-
-    # --- Per-sensor connectivity ---
     def register_sensor(self, name):
         if name not in self._sensor_connected:
             self._sensor_connected[name] = False
@@ -92,11 +87,29 @@ class ConnectionManager(QObject):
                 self._sensor_connected[name] = connected
                 self.sensor_status_changed.emit(name, connected)
 
+
+
 class TelemetryManager(QObject):
     packet_received = Signal(dict)
 
+    @Slot(dict)
     def ingest(self, packet):
         self.packet_received.emit(packet)
+
+    capabilities_changed = Signal(dict)
+
+    def __init__(self):
+        super().__init__()
+        self.capabilities = {}
+
+    @Slot(dict)
+    def ingest(self, packet):
+        self.packet_received.emit(packet)
+
+    @Slot(dict)
+    def set_capabilities(self, capabilities):
+        self.capabilities = capabilities
+        self.capabilities_changed.emit(capabilities)
 
 class SimulatedFeed(QObject):
     
@@ -109,6 +122,9 @@ class SimulatedFeed(QObject):
         self.interval_ms = interval_ms
 
     def start(self):
+        self.telemetry_manager.set_capabilities({key: {} for key in SIM_KEYS})
+        self.connection_manager.set_usb_connected(True)
+        self.connection_manager.set_wifi_connected(True)
         self.timer.start(self.interval_ms)
     
     def stop(self):
@@ -116,6 +132,7 @@ class SimulatedFeed(QObject):
     
     def _tick(self):
         packet = {
+            "ts": time.time(),
             "rpm": random.uniform(700, 4000),
             "motor_current": random.uniform(20, 40),
             "battery_voltage": random.uniform(12.0, 14.4),
@@ -140,7 +157,3 @@ class SimulatedFeed(QObject):
             "faults": [],
         }
         self.telemetry_manager.ingest(packet)
-
-        for sensor_name in ("RPM", "Motor Current", "Battery Voltage", "Coolant Temp",
-                             "Oil Pressure", "Oil Temp", "Compass/Heading", "Gas Mileage"):
-            self.connection_manager.report_sensor_data(sensor_name)

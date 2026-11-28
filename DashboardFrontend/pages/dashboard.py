@@ -14,9 +14,9 @@ from pages.utilities.cards import (
     SystemLog,
     BottomLog,
     DualStatCard,
-    CompassCard
+    CompassCard,
+    AvailabilityGate
 )
-
 from pages.utilities.theme import PAGE_MARGIN
 
 #DashboardPage is the main landing page of this application.
@@ -29,6 +29,15 @@ class dashboardPage(QWidget):
         self.connection_manager = connection_manager
         self.telemetry_manager = telemetry_manager
         self._known_fault_codes = set()
+        self._trend_values = {
+            "current": float("nan"),
+            "voltage": float("nan"),
+            "temp": float("nan"),
+        }
+
+        #Each big card is wrapped in a gate: it shows the real card if the car provides at
+        # least one of the listed values, otherwise a "Data unavailable" placeholder.
+        self.gates = []
 
         #3x2 sensor grid
         data_cluster = QGridLayout()
@@ -71,12 +80,13 @@ class dashboardPage(QWidget):
             units="°F"
         )
 
-        data_cluster.addWidget(self.compass_card, 0, 0)
-        data_cluster.addWidget(self.rpm_card, 0, 1)
-        data_cluster.addWidget(self.mileage_card, 1, 0)
-        data_cluster.addWidget(self.trip_card, 1, 1)
-        data_cluster.addWidget(self.oil_card, 2, 0)
-        data_cluster.addWidget(self.motor_temp_card, 2, 1)
+        data_cluster.addWidget(self._gated(self.compass_card, "Compass", "heading"), 0, 0)
+        data_cluster.addWidget(self._gated(self.rpm_card, "Engine Speed", "rpm"), 0, 1)
+        data_cluster.addWidget(self._gated(self.mileage_card, "Gas Mileage", "instant_mpg", "avg_mpg"), 1, 0)
+        data_cluster.addWidget(self._gated(self.trip_card, "Trip A / B", "trip_a", "trip_b"), 1, 1)
+        data_cluster.addWidget(self._gated(self.oil_card, "Oil Pressure / Temp", "oil_pressure", "oil_temp"), 2, 0)
+        data_cluster.addWidget(self._gated(self.motor_temp_card, "Coolant Temp", "coolant_temp"), 2, 1)
+
         data_cluster_widget = QWidget()
         data_cluster_widget.setLayout(data_cluster)
         data_cluster_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -100,16 +110,54 @@ class dashboardPage(QWidget):
         dash_layout.setRowStretch(1, 3)
         dash_layout.setRowStretch(2, 1)
 
-        dash_layout.addWidget(self.Ecu_card, 0, 0, 1, 1)
-        dash_layout.addWidget(self.Tire_Pressure, 0, 1, 1, 1)
+        dash_layout.addWidget(self._gated(self.Ecu_card, "ECU Status", "faults", "engine_load", "throttle_position"), 0, 0, 1, 1)
+        dash_layout.addWidget(self._gated(self.Tire_Pressure, "Tires", "tire_fl", "tire_fr", "tire_rl", "tire_rr"), 0, 1, 1, 1)
         dash_layout.addWidget(data_cluster_widget, 0, 2, 1, 1)
-        dash_layout.addWidget(self.Sensor_Trends, 1, 0, 1, 2)
+        dash_layout.addWidget(
+            self._gated(self.Sensor_Trends, "Sensor Trends", "rpm", "motor_current", "battery_voltage", "coolant_temp"),
+            1, 0, 1, 2
+        )
         dash_layout.addWidget(self.System_Log, 1, 2, 1, 1)
         dash_layout.addWidget(self.Bottom_Log, 2, 0, 1, 3)
 
         self.setLayout(dash_layout)
 
         self.telemetry_manager.packet_received.connect(self._on_packet)
+        self.telemetry_manager.capabilities_changed.connect(self._on_capabilities)
+        if self.telemetry_manager.capabilities:
+            self._on_capabilities(self.telemetry_manager.capabilities)
+
+    def _gated(self, card, title, *keys):
+        gate = AvailabilityGate(card, title, keys)
+        self.gates.append(gate)
+        return gate
+
+    #Called when the car reports what it supports (once per connection). Nothing is swapped
+    # for something else: a value is either available, or shown as unavailable.
+    def _on_capabilities(self, caps):
+        for gate in self.gates:
+            gate.apply(caps)
+
+        #Individual values inside cards that stay visible
+        self.mileage_card.set_available1("instant_mpg" in caps)
+        self.mileage_card.set_available2("avg_mpg" in caps)
+        self.trip_card.set_available1("trip_a" in caps)
+        self.trip_card.set_available2("trip_b" in caps)
+        self.oil_card.set_available1("oil_pressure" in caps)
+        self.oil_card.set_available2("oil_temp" in caps)
+
+        self.Ecu_card.set_faults_available("faults" in caps)
+        self.Ecu_card.load_gauge.set_available("engine_load" in caps)
+        self.Ecu_card.throttle_gauge.set_available("throttle_position" in caps)
+
+        for name in ("battery_voltage", "ambient_temp", "vehicle_speed", "motor_torque", "drive_state"):
+            self.Bottom_Log.set_available(name, name in caps)
+
+        trend_keys = {"rpm": "rpm", "current": "motor_current", "voltage": "battery_voltage", "temp": "coolant_temp"}
+        self.Sensor_Trends.set_available_series({s for s, k in trend_keys.items() if k in caps})
+
+        #Start fault tracking fresh for this car
+        self._known_fault_codes = set()
 
     #Packet stream logic. When a new data packet is received this function is called and updates
     #the values in the 3x2 grid and other data blocks. It also handles faults which is the final
@@ -162,20 +210,30 @@ class dashboardPage(QWidget):
         if "ambient_temp" in packet:
             self.Bottom_Log.update_value("ambient_temp", f"{packet['ambient_temp']:.1f}")
 
-        if all(k in packet for k in ("rpm", "motor_current", "battery_voltage", "coolant_temp")):
+        #Remember the latest slow values so every chart point can include them
+        if "motor_current" in packet:
+            self._trend_values["current"] = packet["motor_current"]
+        if "battery_voltage" in packet:
+            self._trend_values["voltage"] = packet["battery_voltage"]
+        if "coolant_temp" in packet:
+            self._trend_values["temp"] = packet["coolant_temp"]
+
+        if "rpm" in packet:
             self.Sensor_Trends.add_data_point(
                 time.time(),
                 rpm=packet["rpm"],
-                current=packet["motor_current"],
-                voltage=packet["battery_voltage"],
-                temp=packet["coolant_temp"],
+                current=self._trend_values["current"],
+                voltage=self._trend_values["voltage"],
+                temp=self._trend_values["temp"],
             )
 
         if "faults" in packet:
             current_codes = {f["code"] for f in packet["faults"]}
-            for fault in packet["faults"]:
-                if fault["code"] not in self._known_fault_codes:
-                    self.Ecu_card.add_fault(fault["code"], fault["description"])
-            if not current_codes and self._known_fault_codes:
-                self.Ecu_card._set_no_faults()
-            self._known_fault_codes = current_codes
+            if current_codes != self._known_fault_codes:
+                if current_codes:
+                    self.Ecu_card._clear_faults()
+                    for fault in packet["faults"]:
+                        self.Ecu_card.add_fault(fault["code"], fault["description"])
+                else:
+                    self.Ecu_card._set_no_faults()
+                self._known_fault_codes = current_codes

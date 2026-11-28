@@ -1,0 +1,64 @@
+Serial ports on this computer:
+ /dev/cu.debug-console - n/a
+ /dev/cu.Bluetooth-Incoming-Port - n/a
+ /dev/cu.usbserial-223230441420 - OBDLink EX
+
+Connection (/dev/cu.usbserial-223230441420)... this takes a few seconds
+Live values this car supports:
+ ELM_VOLTAGE                  14.1 volt
+ STATUS                       <obd.OBDResponse.Status object at 0x106700730>
+ FUEL_STATUS                  ('Closed loop, using oxygen sensor feedback to determine fuel mix', 'Closed loop, using oxygen sensor feedback to determine fuel mix')
+ ENGINE_LOAD                  32.15686274509804 percent
+ COOLANT_TEMP                 79 degree_Celsius
+ SHORT_FUEL_TRIM_1            0.0 percent
+ LONG_FUEL_TRIM_1             3.90625 percent
+ SHORT_FUEL_TRIM_2            0.0 percent
+ LONG_FUEL_TRIM_2             3.125 percent
+ INTAKE_PRESSURE              31 kilopascal
+ RPM                          627.0 revolutions_per_minute
+ SPEED                        0.0 kilometer_per_hour
+ TIMING_ADVANCE               10.0 degree
+ INTAKE_TEMP                  20 degree_Celsius
+ THROTTLE_POS                 13.72549019607843 percent
+ O2_SENSORS                   ((), (False, False, True, True), (False, False, True, True))
+ O2_B1S1                      0.8 volt
+ O2_B1S2                      0.705 volt
+ O2_B2S1                      0.665 volt
+ O2_B2S2                      0.78 volt
+ OBD_COMPLIANCE               OBD as defined by the EPA
+ RUN_TIME                     575.0 second
+ DISTANCE_W_MIL               0.0 kilometer
+ COMMANDED_EGR                0.7843137254901961 percent
+ EGR_ERROR                    0.0 percent
+ EVAPORATIVE_PURGE            22.352941176470587 percent
+ FUEL_LEVEL                   92.94117647058823 percent
+ WARMUPS_SINCE_DTC_CLEAR      255.0 count
+ DISTANCE_SINCE_DTC_CLEAR     65535.0 kilometer
+ BAROMETRIC_PRESSURE          81 kilopascal
+ CATALYST_TEMP_B1S1           561.0 degree_Celsius
+ CATALYST_TEMP_B2S1           561.0 degree_Celsius
+ STATUS_DRIVE_CYCLE           <obd.OBDResponse.Status object at 0x106700a60>
+ CONTROL_MODULE_VOLTAGE       14.314 volt
+ ABSOLUTE_LOAD                21.96078431372549 percent
+ COMMANDED_EQUIV_RATIO        0.999424 ratio
+ RELATIVE_THROTTLE_POS        3.1372549019607843 percent
+ AMBIANT_AIR_TEMP             18 degree_Celsius
+ THROTTLE_POS_B               13.333333333333334 percent
+ ACCELERATOR_POS_D            8.627450980392156 percent
+ ACCELERATOR_POS_E            4.313725490196078 percent
+ THROTTLE_ACTUATOR            3.1372549019607843 percent
+
+Stored fault codes:
+  none
+
+SensDash values:
+ RPM                  supported
+ SPEED                supported
+ THROTTLE_POS         supported
+ ENGINE_LOAD          supported
+ MAF                  NOT supported
+ COOLANT_TEMP         supported
+ AMBIANT_AIR_TEMP     supported
+ ELM_VOLTAGE          supported
+
+Polling speed: 62.7 RPM queries per second
